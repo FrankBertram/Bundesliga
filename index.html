@@ -39,6 +39,7 @@
     .club { display:inline-flex; align-items:center; gap:8px; } .place { color:var(--muted); font-weight:600; font-variant-numeric:tabular-nums; } .logo { width:28px; height:28px; object-fit:contain; flex:0 0 28px; } .table-logo { width:22px; height:22px; object-fit:contain; vertical-align:middle; margin-right:7px; }
     .planned .score { color:var(--muted); font-weight:600; font-size:13px; } .empty { padding:25px 20px; color:var(--muted); }
     #table { overflow-x:auto; -webkit-overflow-scrolling:touch; } table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; } th { color:var(--muted); font-size:12px; text-align:right; font-weight:650; background:#fafbfc; } th:nth-child(2), td:nth-child(2) { text-align:left; } th,td { padding:9px 8px; border-top:1px solid var(--line); text-align:right; } td:first-child { color:var(--muted); } td:nth-child(2) { font-weight:620; } td:last-child { font-weight:800; } .note { margin:15px 20px 19px; color:var(--muted); font-size:12px; }
+    td.plus { color:#16803a; } td.minus { color:#c52636; } #table td.xpts { font-weight:800; } #table .xg td:last-child { font-weight:650; } .note a { color:inherit; }
     @media (max-width:850px) { .grid { grid-template-columns:1fr; } #status { width:100%; margin-left:0; } }
     @media (max-width:600px) {
       header { padding:22px 16px; } .header-actions { width:100%; } .league-switch { flex:1; } .league-switch .long { display:none; } .league-switch .short { display:inline; } .my-club { width:46px; height:46px; flex:0 0 46px; padding:4px; } .club-picker { right:16px; width:calc(100% - 32px); top:calc(100% - 10px); } .brand { gap:12px; } .league-logo { width:52px; height:52px; flex-basis:52px; padding:4px; border-radius:8px; } .league-switch button { flex:1; padding:9px 6px; font-size:14px; } main { margin-top:16px; padding:0 12px; }
@@ -61,7 +62,7 @@
     </section>
     <div class="grid">
       <section class="card"><h2 id="matchTitle">Spieltagskalender</h2><p class="hint">Unter den Teams: die letzten drei Heim- bzw. Auswärtstermine. Die Zahl ist der damalige Gegnerplatz; Grün = Sieg, Gelb = Unentschieden, Rot = Niederlage, Grau = noch nicht gespielt.</p><div id="matches" class="matches"><p class="empty">Bitte Daten laden.</p></div></section>
-      <section class="card"><h2 id="tableTitle">Bundesliga-Tabelle</h2><div class="table-tabs" role="group" aria-label="Tabellenart"><button type="button" class="active" data-scope="all">Gesamt</button><button type="button" data-scope="home">Heim</button><button type="button" data-scope="away">Auswärts</button></div><div id="table"><p class="empty">Die Tabelle wird nach dem Laden aus den abgeschlossenen Spielen berechnet.</p></div><p class="note">Wertung: 3 Punkte für einen Sieg, 1 Punkt für ein Unentschieden. Noch nicht beendete Spiele zählen nicht.</p></section>
+      <section class="card"><h2 id="tableTitle">Bundesliga-Tabelle</h2><div class="table-tabs" role="group" aria-label="Tabellenart"><button type="button" class="active" data-scope="all">Gesamt</button><button type="button" data-scope="home">Heim</button><button type="button" data-scope="away">Auswärts</button><button type="button" data-scope="xg" title="Tabelle nach Expected Goals (Quelle: FotMob)">xG</button></div><div id="table"><p class="empty">Die Tabelle wird nach dem Laden aus den abgeschlossenen Spielen berechnet.</p></div><p class="note" id="tableNote">Wertung: 3 Punkte für einen Sieg, 1 Punkt für ein Unentschieden. Noch nicht beendete Spiele zählen nicht.</p></section>
     </div>
   </main>
   <script>
@@ -74,7 +75,9 @@
       try { const saved = localStorage.getItem('league') || location.hash.slice(1); if (LEAGUES[saved]) league = saved; } catch { if (LEAGUES[location.hash.slice(1)]) league = location.hash.slice(1); }
       const round = document.querySelector('#round'), refresh = document.querySelector('#refresh');
       const status = document.querySelector('#status'), matchesBox = document.querySelector('#matches');
-      let games = [], tableScope = 'all';
+      let games = [], tableScope = 'all', xgRows = null, xgError = '';
+      // xG-Werte (Expected Goals) kommen von FotMob; für die 3. Liga gibt es dort keine.
+      const FOTMOB_IDS = { bl1:54, bl2:146 };
       const esc = value => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
       const groupNo = game => Number(game.group?.groupOrderID ?? game.Group?.GroupOrderID ?? 0);
       const team = (game, side) => game[side]?.teamName ?? game[side]?.TeamName ?? 'Unbekannt';
@@ -149,7 +152,57 @@
           return `<article class="match ${score ? '' : 'planned'}${[team(g,'team1'),team(g,'team2')].includes(myClub?.name) ? ' mine' : ''}"><div class="when">${esc(dateText(g))}</div><div class="home"><span class="club">${esc(team(g,'team1'))}${place(team(g,'team1'))}${logo(teamLogo(g,'team1'),'logo')}</span></div><div class="score">${score ? `${score[0]} : ${score[1]}` : 'angesetzt'}</div><div class="away"><span class="club">${logo(teamLogo(g,'team2'),'logo')}${place(team(g,'team2'))}${esc(team(g,'team2'))}</span></div>${venueForm(g,'team1')}${venueForm(g,'team2')}</article>`;
         }).join('') : '<p class="empty">Für diesen Spieltag liegen keine Spiele vor.</p>';
       }
+      const STANDARD_NOTE = 'Wertung: 3 Punkte für einen Sieg, 1 Punkt für ein Unentschieden. Noch nicht beendete Spiele zählen nicht.';
+      const dec = (value, digits = 1) => Number(value).toLocaleString('de-DE', { minimumFractionDigits:digits, maximumFractionDigits:digits });
+      const signed = (value, digits = 1) => { const rounded = Number(Number(value).toFixed(digits)); return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${dec(Math.abs(rounded), digits)}`; };
+      const signClass = (value, digits = 1) => { const rounded = Number(Number(value).toFixed(digits)); return rounded > 0 ? 'plus' : rounded < 0 ? 'minus' : ''; };
+      // FotMob und OpenLigaDB schreiben Vereinsnamen unterschiedlich ("FC Bayern München" / "Bayern München"):
+      // Rechtsformen, Kürzel und Gründungsjahre weglassen und dann vergleichen.
+      const GENERIC = new Set(['1.','fc','sc','sv','tsg','vfl','dsc','spvgg','fsv','bayer']);
+      const normClub = name => String(name ?? '').toLowerCase().split(/\s+/).filter(t => t && !GENERIC.has(t) && !/^\d+\.?$/.test(t)).join(' ');
+      function olClub(fotmobName) {
+        const clubs = new Map();
+        games.forEach(g => ['team1','team2'].forEach(side => { if (!clubs.has(team(g,side))) clubs.set(team(g,side), teamLogo(g,side)); }));
+        const wanted = normClub(fotmobName), list = [...clubs];
+        const hit = list.find(([name]) => normClub(name) === wanted) || list.find(([name]) => { const n = normClub(name); return n && wanted && (n.includes(wanted) || wanted.includes(n)); });
+        return hit ? { name:hit[0], icon:hit[1] } : { name:fotmobName, icon:'' };
+      }
+      function renderXgTable() {
+        const box = document.querySelector('#table');
+        document.querySelector('#tableTitle').textContent = 'Tabelle nach xGoals';
+        document.querySelector('#tableNote').innerHTML = 'xG = erwartete Tore, xGA = erwartete Gegentore, xPkt. = aus den Torchancen jedes Spiels berechnete erwartete Punkte, ± = tatsächliche Punkte minus xPkt. Sortiert nach xPkt. Saisonstand laut <a href="https://www.fotmob.com" target="_blank" rel="noopener">FotMob</a>, unabhängig vom gewählten Spieltag.';
+        if (!FOTMOB_IDS[league]) { box.innerHTML = '<p class="empty">Für diese Liga liefert FotMob keine xG-Werte.</p>'; return; }
+        if (xgError) { box.innerHTML = `<p class="empty error">xG-Daten nicht verfügbar: ${esc(xgError)}</p>`; return; }
+        if (!xgRows) { box.innerHTML = '<p class="empty">xG-Daten werden geladen …</p>'; return; }
+        if (!xgRows.length) { box.innerHTML = '<p class="empty">Noch keine xG-Werte für diese Saison.</p>'; return; }
+        const rows = [...xgRows].sort((a,b) => b.xPoints-a.xPoints || (b.xg-b.xgConceded)-(a.xg-a.xgConceded));
+        box.innerHTML = `<table class="xg"><thead><tr><th title="Platz nach xPkt.">#</th><th>Verein</th><th>Sp.</th><th title="Expected Goals: erwartete Tore">xG</th><th title="Expected Goals Against: erwartete Gegentore">xGA</th><th title="xG minus xGA">xDiff.</th><th title="Expected Points: erwartete Punkte">xPkt.</th><th title="Tatsächliche Punkte">Pkt.</th><th title="Punkte minus xPkt.: positiv = mehr Punkte geholt als die Chancen erwarten ließen">±</th></tr></thead><tbody>${rows.map((r,i) => {
+          const club = olClub(r.name), xdiff = r.xg - r.xgConceded, luck = r.pts - r.xPoints;
+          return `<tr${club.name === myClub?.name ? ' class="mine"' : ''}><td>${i+1}</td><td title="${esc(club.name)}">${logo(club.icon,'table-logo')}<span class="team-name">${esc(club.name)}</span></td><td>${r.played}</td><td>${dec(r.xg)}</td><td>${dec(r.xgConceded)}</td><td class="${signClass(xdiff)}">${signed(xdiff)}</td><td class="xpts">${dec(r.xPoints)}</td><td>${r.pts}</td><td class="${signClass(luck)}">${signed(luck)}</td></tr>`;
+        }).join('')}</tbody></table>`;
+      }
+      async function loadXg(myRequest) {
+        xgRows = null; xgError = '';
+        const id = FOTMOB_IDS[league];
+        if (!id) return;
+        try {
+          // Der Zeitstempel umgeht den CDN-Zwischenspeicher von FotMob: dort liegen teils Antworten ohne CORS-Header.
+          const response = await fetch(`https://www.fotmob.com/api/data/tltable?leagueId=${id}&t=${Date.now()}`, { cache:'no-store' });
+          if (!response.ok) throw new Error(`FotMob antwortet mit ${response.status}`);
+          const data = await response.json();
+          const rows = (Array.isArray(data) ? data[0]?.data : data?.data)?.table?.xg;
+          if (!Array.isArray(rows)) throw new Error('keine xG-Tabelle in der Antwort');
+          if (myRequest !== requestNo) return;
+          xgRows = rows.filter(r => Number.isFinite(Number(r.xg))).map(r => ({ name:r.name ?? r.teamName, played:Number(r.played) || 0, pts:Number(r.pts) || 0, xg:Number(r.xg), xgConceded:Number(r.xgConceded) || 0, xPoints:Number(r.xPoints) || 0 }));
+        } catch (error) {
+          if (myRequest !== requestNo) return;
+          xgError = error.message;
+        }
+        if (tableScope === 'xg' && games.length) renderXgTable();
+      }
       function renderTable(selected) {
+        if (tableScope === 'xg') { renderXgTable(); return; }
+        document.querySelector('#tableNote').textContent = STANDARD_NOTE;
         const lastStartedRound = lastStartedRoundUpTo(selected);
         const isFinishedRound = lastStartedRound && games.filter(g => groupNo(g) === lastStartedRound).every(g => isFinished(g) && result(g));
         document.querySelector('#tableTitle').textContent = lastStartedRound ? (isFinishedRound ? `Tabelle nach dem ${lastStartedRound}. Spieltag` : `Tabelle während des ${lastStartedRound}. Spieltag`) : 'Tabelle vor dem 1. Spieltag';
@@ -196,6 +249,10 @@
         leagueLogo.src = `logo-${league}.svg`; leagueLogo.alt = `Logo ${LEAGUES[league]}`;
         document.title = `${LEAGUES[league]} 2026/27 – Spieltage & Tabelle`;
         switchButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.league === league)));
+        // xG-Reiter nur für Ligen mit FotMob-xG; sonst zurück zur Gesamttabelle.
+        const xgTab = document.querySelector('.table-tabs button[data-scope="xg"]');
+        xgTab.hidden = !FOTMOB_IDS[league];
+        if (!FOTMOB_IDS[league] && tableScope === 'xg') { tableScope = 'all'; document.querySelectorAll('.table-tabs button').forEach(item => item.classList.toggle('active', item.dataset.scope === 'all')); }
       }
       function switchLeague(next) {
         if (next === league || !LEAGUES[next]) return;
@@ -213,6 +270,7 @@
       async function load() {
         // Antworten früherer Anfragen verwerfen, falls zwischendurch die Liga gewechselt wurde.
         const myRequest = ++requestNo;
+        loadXg(myRequest);
         refresh.disabled = true; status.className = ''; status.textContent = 'Lade Daten von OpenLigaDB …';
         try {
           const response = await fetch(`https://api.openligadb.de/getmatchdata/${league}/2026`, { cache:'no-store' });
